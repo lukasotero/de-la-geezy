@@ -6,7 +6,7 @@ async function openTools(page: import('@playwright/test').Page) {
   await expect(page.getByRole('heading', { name: 'Más herramientas' })).toBeVisible()
 }
 
-test('exporta, permite cancelar y restaura un respaldo desde el inicio', async ({ appPage: page, browser, completeOnboarding }) => {
+test('exporta, permite cancelar y restaura un respaldo desde el inicio', async ({ appPage: page, baseURL, browser, completeOnboarding }) => {
   await completeOnboarding()
   await openTools(page)
   const downloadPromise = page.waitForEvent('download')
@@ -22,7 +22,7 @@ test('exporta, permite cancelar y restaura un respaldo desde el inicio', async (
   await expect(page.getByRole('alertdialog')).toBeHidden()
   await expect(page.getByRole('heading', { name: 'Más herramientas' })).toBeVisible()
 
-  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4173', locale: 'es-AR' })
+  const context = await browser.newContext({ baseURL, locale: 'es-AR' })
   const freshPage = await context.newPage()
   await freshPage.goto('/')
   await expect(freshPage.getByRole('heading', { name: /Tu plata/i })).toBeVisible()

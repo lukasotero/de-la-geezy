@@ -8,7 +8,7 @@ El MVP usa React, TypeScript, Vite, Tailwind CSS v4, Dexie/IndexedDB y Vitest. N
 
 ## Puesta en marcha
 
-Requisitos: Node.js 20 o superior y npm.
+Requisitos: Node.js 26 (la versión que usa GitHub Actions) y npm.
 
 ```bash
 npm install
@@ -44,7 +44,7 @@ npm run test:visual:update  # regenerar referencias después de una revisión vi
 npx playwright test e2e/accessibility.spec.ts # auditoría automatizada WCAG A/AA
 ```
 
-Las referencias visuales no deben actualizarse para ocultar una diferencia. Primero se revisa el reporte, se confirma que el cambio es correcto y recién entonces se ejecuta `test:visual:update`. La automatización de GitHub Actions ejecuta tipos, unitarias, build y la matriz E2E completa; ante una falla conserva capturas, trazas y videos durante 14 días.
+Las referencias visuales no deben actualizarse para ocultar una diferencia. Primero se revisa el reporte, se confirma que el cambio es correcto y recién entonces se ejecuta `test:visual:update`. En GitHub Actions, la matriz E2E empieza cuando pasan los tipos, las pruebas unitarias y la compilación. Playwright prueba el `dist` generado por esa primera etapa. Ante una falla de Playwright, el workflow conserva el diagnóstico durante 14 días.
 
 ## Calidad y versiones locales
 

@@ -1,0 +1,46 @@
+name: Tipos, pruebas unitarias y compilación
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CI: true
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Validar tipos
+        run: npm run typecheck
+
+      - name: Ejecutar pruebas unitarias
+        run: npm test
+
+      - name: Compilar producción
+        run: npm run build
+
+      - name: Publicar compilación
+        uses: actions/upload-artifact@v6
+        with:
+          name: production-build
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

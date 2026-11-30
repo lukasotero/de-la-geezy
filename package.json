@@ -22,7 +22,7 @@
     "doctor": "npm run doctor:clean && react-doctor . --verbose --no-dead-code --offline -y && knip",
     "doctor:react": "npm run doctor:clean && react-doctor . --verbose --no-dead-code --offline -y",
     "doctor:dead-code": "knip",
-    "check": "npm run typecheck && npm run test && npm run test:e2e && npm run build"
+    "check": "npm run typecheck && npm run test && npm run build && npm run test:e2e"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

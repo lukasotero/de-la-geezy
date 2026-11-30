@@ -278,7 +278,7 @@ test('edita cuentas y protege la moneda cuando ya tienen movimientos', async ({ 
   await page.getByLabel('Saldo inicial').fill('120000')
   await page.getByRole('button', { name: 'Guardar cambios' }).click()
   await expect(page.getByText('Cuenta editada')).toBeVisible()
-  await expect(page.getByText('$ 119.900', { exact: true })).toBeVisible()
+  await expect(page.getByText(/^\$\s*119\.900,00$/)).toBeVisible()
 })
 
 test('la vista móvil no genera overflow horizontal', async ({ page }) => {
