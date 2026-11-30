@@ -35,7 +35,7 @@ export const transactionSchema = z.object({
   ...audit, date: isoDate, amountMinor: money.nonnegative(), currency,
   type: z.enum(['income', 'expense', 'transfer', 'card-payment', 'balance-adjustment', 'debt-payment']),
   status: z.enum(['pending', 'confirmed', 'skipped', 'void']), accountId: id.optional(), destinationAccountId: id.optional(),
-  cardId: id.optional(), categoryId: id.optional(), description: z.string().trim().min(1), notes: z.string().optional(),
+  cardId: id.optional(), categoryId: id.optional(), description: z.string().trim().min(1),
   tags: z.array(z.string()), relatedId: id.optional(), destinationAmountMinor: money.nonnegative().optional(),
   effectiveRate: z.number().positive().optional(), feeMinor: money.nonnegative().optional(), exchangeRateId: id.optional(),
   source: z.literal('mercado-pago-pdf').optional(), externalId: id.optional(), importBatchId: id.optional(),

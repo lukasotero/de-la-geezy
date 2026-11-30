@@ -20,7 +20,7 @@ const now = () => new Date().toISOString()
 
 export type MovementInput = {
   date: string; amount: string | number; currency: Currency; type: 'income' | 'expense' | 'balance-adjustment';
-  accountId: string; categoryId?: string; description: string; notes?: string; tags?: string[];
+  accountId: string; categoryId?: string; description: string; tags?: string[];
   adjustmentDirection?: 'credit' | 'debit'
 }
 
@@ -50,6 +50,15 @@ function optionalMinor(value?: string | number): number {
   return positiveMinor(value)
 }
 
+function transferAmounts(amount: TransferInput['amount'], received: TransferInput['destinationAmount'], exchangesCurrency: boolean) {
+  const amountMinor = positiveMinor(amount)
+  if (exchangesCurrency && (received === undefined || received === '')) {
+    throw new FinanceError('INVALID_AMOUNT', 'Ingresá el importe recibido.')
+  }
+  const destinationAmountMinor = exchangesCurrency ? positiveMinor(received!, 'El importe recibido') : amountMinor
+  return { amountMinor, destinationAmountMinor, effectiveRate: destinationAmountMinor / amountMinor }
+}
+
 export class FinanceService {
   constructor(readonly database: GeezyDatabase = db) {}
 
@@ -77,7 +86,7 @@ export class FinanceService {
     const transaction = transactionSchema.parse({
       id: uid(), date: input.date, amountMinor: positiveMinor(input.amount), currency: input.currency, type: input.type,
       status: 'confirmed', accountId: input.accountId, categoryId: input.categoryId, description: input.description.trim(),
-      notes: input.notes?.trim() || undefined, tags: input.tags ?? [], adjustmentDirection: input.adjustmentDirection, ...rateFields,
+      tags: input.tags ?? [], adjustmentDirection: input.adjustmentDirection, ...rateFields,
       createdAt: stamp, updatedAt: stamp,
     }) as Transaction
     await this.database.transactions.add(transaction)
@@ -87,7 +96,7 @@ export class FinanceService {
   async updateMovement(id: string, input: MovementInput): Promise<Transaction> {
     const current = await this.database.transactions.get(id)
     if (!current) throw new FinanceError('NOT_FOUND', 'El movimiento no existe.')
-    if (current.relatedId || current.cardId || current.type === 'card-payment' || current.type === 'debt-payment') {
+    if (current.relatedId || current.cardId || current.type === 'transfer' || current.type === 'card-payment' || current.type === 'debt-payment') {
       throw new FinanceError('INVALID_RELATION', 'Este movimiento debe editarse desde su operación de origen.')
     }
     const account = await this.database.accounts.get(input.accountId)
@@ -117,29 +126,39 @@ export class FinanceService {
     ])
     if (!origin || !destination) throw new FinanceError('NOT_FOUND', 'Una de las cuentas no existe.')
     if (origin.id === destination.id) throw new FinanceError('INVALID_RELATION', 'Elegí dos cuentas distintas.')
-    const amountMinor = positiveMinor(input.amount)
-    let exchangeRateId = input.exchangeRateId
-    let destinationAmountMinor = amountMinor
-    if (origin.currency !== destination.currency) {
-      if (input.destinationAmount !== undefined && input.destinationAmount !== '') destinationAmountMinor = positiveMinor(input.destinationAmount)
-      else {
-        const officialRates = await this.database.exchangeRates.where('source').equals('dolarapi').toArray()
-        const rate = officialRates.reduce<ExchangeRate | undefined>((latest, candidate) => !latest || candidate.fetchedAt > latest.fetchedAt ? candidate : latest, undefined)
-        if (!rate) throw new FinanceError('INVALID_RELATION', 'No hay una cotización oficial disponible. Conectate a internet y actualizala antes de transferir entre monedas.')
-        exchangeRateId = rate.id
-        destinationAmountMinor = origin.currency === 'USD' ? Math.round(amountMinor * rate.sell) : Math.round(amountMinor / rate.sell)
-      }
-    }
+    const amounts = transferAmounts(input.amount, input.destinationAmount, origin.currency !== destination.currency)
     const feeMinor = optionalMinor(input.fee)
     const stamp = now()
     const movement = transactionSchema.parse({
-      id: uid(), date: input.date, amountMinor, destinationAmountMinor, currency: origin.currency, type: 'transfer', status: 'confirmed',
+      id: uid(), date: input.date, ...amounts, currency: origin.currency, type: 'transfer', status: 'confirmed',
       accountId: origin.id, destinationAccountId: destination.id, description: input.description?.trim() || 'Transferencia', tags: [],
-      effectiveRate: origin.currency === destination.currency ? 1 : destinationAmountMinor / amountMinor,
-      feeMinor, exchangeRateId, createdAt: stamp, updatedAt: stamp,
+      feeMinor, exchangeRateId: input.exchangeRateId, createdAt: stamp, updatedAt: stamp,
     }) as Transaction
     await this.database.transactions.add(movement)
     return movement
+  }
+
+  async updateTransfer(id: string, input: Pick<TransferInput, 'date' | 'amount' | 'destinationAmount' | 'description'>): Promise<Transaction> {
+    return this.database.transaction('rw', this.database.transactions, this.database.accounts, async () => {
+      const current = await this.database.transactions.get(id)
+      if (!current) throw new FinanceError('NOT_FOUND', 'El movimiento no existe.')
+      if (current.type !== 'transfer' || current.cardId || current.relatedId) {
+        throw new FinanceError('INVALID_RELATION', 'Este movimiento no se puede editar como transferencia.')
+      }
+      const destination = await this.database.accounts.get(current.destinationAccountId ?? '')
+      if (!destination || !current.accountId || !await this.database.accounts.get(current.accountId)) {
+        throw new FinanceError('NOT_FOUND', 'Una de las cuentas no existe.')
+      }
+      const amounts = transferAmounts(input.amount, input.destinationAmount, current.currency !== destination.currency)
+      const amountsChanged = amounts.amountMinor !== current.amountMinor
+        || amounts.destinationAmountMinor !== (current.destinationAmountMinor ?? current.amountMinor)
+      const updated = transactionSchema.parse({
+        ...current, ...amounts, date: input.date, description: input.description?.trim() || 'Transferencia',
+        exchangeRateId: amountsChanged ? undefined : current.exchangeRateId, updatedAt: now(),
+      }) as Transaction
+      await this.database.transactions.put(updated)
+      return updated
+    })
   }
 
   async createCardPurchase(input: CardPurchaseInput): Promise<{ purchase: CardPurchase; installments: Installment[] }> {

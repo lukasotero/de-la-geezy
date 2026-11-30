@@ -33,7 +33,8 @@ export function filterMovements(searchIndex: ReturnType<typeof buildMovementSear
   return searchIndex.filter(({ transaction, searchableText }) => {
     if (normalizedQuery && !searchableText.includes(normalizedQuery)) return false
     if (filters.type !== 'all' && transaction.type !== filters.type) return false
-    if (filters.account !== 'all' && transaction.accountId !== filters.account) return false
+    if (filters.account !== 'all' && transaction.accountId !== filters.account
+      && !(transaction.type === 'transfer' && transaction.destinationAccountId === filters.account)) return false
     if (filters.category !== 'all' && transaction.categoryId !== filters.category) return false
     if (filters.dateFrom && transaction.date < filters.dateFrom) return false
     if (filters.dateTo && transaction.date > filters.dateTo) return false

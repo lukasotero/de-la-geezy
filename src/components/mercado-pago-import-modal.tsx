@@ -89,14 +89,17 @@ export function MercadoPagoImportModal({ accounts, categories, onClose, onImport
     setError('')
     if (unresolved) { setError('Decidí qué hacer con todas las transferencias enviadas antes de continuar.'); return }
     if (!selectedRows.length) { setError('Seleccioná al menos un gasto para importar.'); return }
-    if (selectedRows.some(row => !row.categoryId)) { setError('Todos los gastos necesitan una categoría.'); return }
+    if (expenseCategoryOptions.length > 0 && selectedRows.some(row => !expenseCategoryOptions.some(option => option.value === row.categoryId))) {
+      setError('Todos los gastos necesitan una categoría.')
+      return
+    }
     setLoading(true)
     try {
       const response = await confirmMercadoPagoImport({
         filename, fileHash: fileHashRef.current, periodStart: period.start, periodEnd: period.end,
         selectedRows: selectedRows.map(row => ({
           date: row.date, description: row.description, externalId: row.externalId, amountMinor: row.amountMinor,
-          currency: row.currency, categoryId: row.categoryId,
+          currency: row.currency, categoryId: expenseCategoryOptions.length > 0 ? row.categoryId : '',
         })),
         excludedCount: excluded, duplicateCount: duplicates,
         accountsByCurrency: Object.fromEntries(selectedCurrencies.map(currency => [currency, accountsByCurrency[currency] === '__create__'
@@ -140,7 +143,7 @@ export function MercadoPagoImportModal({ accounts, categories, onClose, onImport
               <label className="flex min-h-8 items-center gap-2 text-xs"><input className="size-4 accent-[#c5f277]" type="radio" name={`decision-${row.currency}-${row.externalId}`} checked={row.decision === 'expense'} onChange={() => updateRow(row.externalId, row.currency, { decision: 'expense' })} /> Sí, importar</label>
               <label className="flex min-h-8 items-center gap-2 text-xs"><input className="size-4 accent-[#c5f277]" type="radio" name={`decision-${row.currency}-${row.externalId}`} checked={row.decision === 'exclude'} onChange={() => updateRow(row.externalId, row.currency, { decision: 'exclude' })} /> No, excluir</label>
             </fieldset>}
-            {row.decision === 'expense' && <div className="grid items-end gap-3 border-t border-line pt-3 tablet:grid-cols-[minmax(220px,1fr)_auto]"><SelectField searchable label="Categoría" name={`category-${row.currency}-${row.externalId}`} value={row.categoryId} onValueChange={value => updateRow(row.externalId, row.currency, { categoryId: value })} options={expenseCategoryOptions} />
+            {row.decision === 'expense' && (expenseCategoryOptions.length > 0 || row.classification === 'expense') && <div className="grid items-end gap-3 border-t border-line pt-3 tablet:grid-cols-[minmax(220px,1fr)_auto]">{expenseCategoryOptions.length > 0 && <SelectField searchable label="Categoría" name={`category-${row.currency}-${row.externalId}`} value={row.categoryId} onValueChange={value => updateRow(row.externalId, row.currency, { categoryId: value })} options={expenseCategoryOptions} />}
               {row.classification === 'expense' && <label className="flex min-h-10 items-center gap-2 pb-1 text-xs"><input className="size-4 accent-[#c5f277]" type="checkbox" checked={row.decision === 'expense'} onChange={event => updateRow(row.externalId, row.currency, { decision: event.target.checked ? 'expense' : 'exclude' })} /> Incluir</label>}
             </div>}
           </>}

@@ -28,7 +28,7 @@ Importes: entero `amountMinor`. Monedas iniciales: `ARS | USD`. Fechas civiles: 
 
 ### Transaction
 
-`date`, `amountMinor`, `currency`, `type` (`income | expense | transfer | balance-adjustment | card-payment | debt-payment`), `status`, `accountId?`, `destinationAccountId?`, `cardId?`, `categoryId?`, `description`, `notes?`, `tags[]`, `relatedId?`, `adjustmentDirection?`, `destinationAmountMinor?`, `effectiveRate?`, `feeMinor?`, `exchangeRateId?`. Para movimientos USD no-transferencia, `effectiveRate` representa ARS por USD según dólar oficial venta y, junto con `exchangeRateId`, queda inmutable después de su primera asignación.
+`date`, `amountMinor`, `currency`, `type` (`income | expense | transfer | balance-adjustment | card-payment | debt-payment`), `status`, `accountId?`, `destinationAccountId?`, `cardId?`, `categoryId?`, `description`, `tags[]`, `relatedId?`, `adjustmentDirection?`, `destinationAmountMinor?`, `effectiveRate?`, `feeMinor?`, `exchangeRateId?`. Para movimientos USD no-transferencia, `effectiveRate` representa ARS por USD según dólar oficial venta y, junto con `exchangeRateId`, queda inmutable después de su primera asignación.
 
 `exchange` conserva importes de origen/destino, tasa efectiva, comisión y fuente cuando aplica. Las patas relacionadas comparten `relatedId`.
 

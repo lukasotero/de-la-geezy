@@ -21,4 +21,9 @@ describe('dinero en unidades mínimas', () => {
     expect(formatMoney(60_000, 'ARS')).toMatch(/^\$\s*600$/)
     expect(formatMoney(60_000, 'USD')).toMatch(/^USD\s*600(?:,00)?$/)
   })
+
+  it('muestra dos decimales sin redondear los centavos de pesos', () => {
+    expect(formatMoney(832_277_19, 'ARS', 'es-AR', 2)).toMatch(/^\$\s*832\.277,19$/)
+    expect(formatMoney(60_000, 'ARS', 'es-AR', 2)).toMatch(/^\$\s*600,00$/)
+  })
 })

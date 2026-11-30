@@ -18,11 +18,11 @@ export function toMinorUnits(value: string | number): MinorAmount {
   return negative ? -result : result
 }
 
-export function formatMoney(amount: MinorAmount, currency: Currency, locale = 'es-AR'): string {
+export function formatMoney(amount: MinorAmount, currency: Currency, locale = 'es-AR', fractionDigits = currency === 'ARS' ? 0 : 2): string {
   assertMinorAmount(amount)
   return new Intl.NumberFormat(locale, {
     style: 'currency', currency, currencyDisplay: currency === 'USD' ? 'code' : 'narrowSymbol',
-    maximumFractionDigits: currency === 'ARS' ? 0 : 2,
+    minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits,
   }).format(amount / 100).replace(/^USD\s*/, 'USD ')
 }
 

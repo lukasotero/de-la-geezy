@@ -22,12 +22,10 @@ export const movementFormSchema = z.object({
   accountId: z.string().min(1, 'Elegí una cuenta.'),
   categoryId: z.string(),
   destinationAccountId: z.string().optional(),
+  destinationAmount: positiveAmount.optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   adjustmentDirection: z.enum(['credit', 'debit']).optional(),
 }).superRefine((value, context) => {
-  if ((value.kind === 'expense' || value.kind === 'income') && !value.categoryId) {
-    context.addIssue({ code: 'custom', path: ['categoryId'], message: 'Elegí una categoría.' })
-  }
   if (value.kind === 'balance-adjustment' && !value.adjustmentDirection) context.addIssue({ code: 'custom', path: ['adjustmentDirection'], message: 'Elegí si el ajuste suma o resta.' })
   if (value.kind === 'transfer' && (!value.destinationAccountId || value.destinationAccountId === value.accountId)) {
     context.addIssue({ code: 'custom', path: ['destinationAccountId'], message: 'Elegí una cuenta de destino distinta.' })

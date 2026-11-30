@@ -45,6 +45,7 @@ function DesktopSidebar({ view, collapsed, onToggle, onNavigate, onAdd }: { view
       <div>
         <p>Datos guardados localmente en este navegador y dispositivo.</p>
         <p className="mt-1 text-[10px] opacity-70">Versión {__APP_VERSION__}</p>
+        <p className="mt-1">Powered by <a href="https://www.linkedin.com/in/lukas-otero/" target="_blank" rel="noopener noreferrer" className="text-text underline underline-offset-4 hover:text-accent">Lukas Otero</a></p>
       </div>
     </div>}
   </aside>

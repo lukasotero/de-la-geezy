@@ -58,7 +58,6 @@ export interface Transaction extends AuditFields {
   cardId?: EntityId
   categoryId?: EntityId
   description: string
-  notes?: string
   tags: string[]
   relatedId?: EntityId
   destinationAmountMinor?: MoneyMinor

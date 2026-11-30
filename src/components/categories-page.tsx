@@ -44,7 +44,7 @@ async function persistCategory(form: HTMLFormElement, categories: Category[], se
     return
   }
 
-  const parentId = selectedCategory.archived ? selectedCategory.parentId : value(data, 'category-parent') || undefined
+  const parentId = !data.has('category-parent') ? selectedCategory.parentId : value(data, 'category-parent') || undefined
   const parent = parentId ? categories.find(item => item.id === parentId) : undefined
   if (parentId === selectedCategory.id || descendants.has(parentId ?? '') || (parent && parent.kind !== selectedCategory.kind)) {
     toast.error('Elegí una categoría padre válida.')
@@ -120,7 +120,7 @@ function CategoriesView({ activeCount, activeTree, archivedCategories, selectedC
         <form key={formKey} className="grid gap-3" onSubmit={event => { event.preventDefault(); void onSave(event.currentTarget) }}>
           <div className="grid gap-1"><Label htmlFor="category-name">Nombre</Label><Input id="category-name" name="category-name" defaultValue={selectedCategory?.name} required /></div>
           {selectedCategory ? <div className="grid gap-1"><span className="text-sm font-medium">Tipo</span><div className="flex min-h-11 items-center rounded-[13px] border border-line bg-bg/35 px-3 text-sm text-muted">{selectedCategory.kind === 'income' ? 'Ingreso' : 'Gasto'}</div></div> : <FormSelect className="gap-1" label="Tipo" name="category-kind" defaultValue="expense" required options={[{ value: 'expense', label: 'Gasto' }, { value: 'income', label: 'Ingreso' }]} />}
-          {!selectedCategory?.archived ? <FormSelect searchable className="gap-1" label="Categoría padre (opcional)" name="category-parent" defaultValue={selectedCategory?.parentId ?? ''} options={[{ value: '', label: 'Sin padre' }, ...parentOptions]} /> : null}
+          {!selectedCategory?.archived && parentOptions.length > 0 ? <FormSelect searchable className="gap-1" label="Categoría padre (opcional)" name="category-parent" defaultValue={selectedCategory?.parentId ?? ''} options={[{ value: '', label: 'Sin padre' }, ...parentOptions]} /> : null}
           <Button type="submit" disabled={saving} aria-busy={saving}>{saving ? <><LoaderCircle className="animate-spin" aria-hidden="true" />Guardando…</> : <><Save aria-hidden="true" />{selectedCategory ? 'Guardar cambios' : 'Guardar categoría'}</>}</Button>
           {selectedCategory ? <CategoryEditorArchiveAction category={selectedCategory} pending={pending.has(`category:archive:${selectedCategory.id}`)} onToggleArchived={() => onToggleArchived(selectedCategory)} /> : null}
         </form>

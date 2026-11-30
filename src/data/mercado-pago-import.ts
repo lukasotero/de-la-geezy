@@ -229,8 +229,8 @@ export async function confirmMercadoPagoImport(input: ConfirmMercadoPagoImportIn
 
   const transactions = rows.map<Transaction>(row => transactionSchema.parse({
     id: crypto.randomUUID(), date: row.date, amountMinor: Math.abs(row.amountMinor), currency: row.currency,
-    type: 'expense', status: 'confirmed', accountId: accountIds[row.currency], categoryId: row.categoryId,
-    description: row.description, notes: `Importado del resumen de Mercado Pago (${row.externalId}).`, tags: ['mercado-pago'],
+    type: 'expense', status: 'confirmed', accountId: accountIds[row.currency], categoryId: row.categoryId || undefined,
+    description: row.description, tags: ['mercado-pago'],
     source: 'mercado-pago-pdf', externalId: row.externalId, importBatchId: batchId,
     ...(row.currency === 'USD' ? historicalRateFields(officialRate) : {}), createdAt: now, updatedAt: now,
   }) as Transaction)

@@ -54,21 +54,38 @@ describe('servicio financiero transaccional', () => {
     expect((await database.transactions.toArray()).filter(item => item.currency === 'USD').every(item => item.effectiveRate === 1450 && item.exchangeRateId === 'rate')).toBe(true)
   })
 
-  it('conserva tasa e importes en una transferencia entre monedas', async () => {
+  it('conserva los importes ingresados en una transferencia de pesos a dólares', async () => {
     const { database, service, stamp } = await setup()
     await database.exchangeRates.bulkAdd([
       { id: 'rate', source: 'dolarapi', rateType: 'official', buy: 1400, sell: 1450, fetchedAt: stamp, createdAt: stamp, updatedAt: stamp },
       { id: 'manual-newer', source: 'manual', rateType: 'custom', buy: 1, sell: 1, fetchedAt: '2026-11-04T13:00:00.000Z', createdAt: stamp, updatedAt: stamp },
     ])
-    const transfer = await service.createTransfer({ date: '2026-11-04', originAccountId: 'ars', destinationAccountId: 'usd', amount: '1450' })
-    expect(transfer).toMatchObject({ amountMinor: 145000, destinationAmountMinor: 100, exchangeRateId: 'rate' })
+    const transfer = await service.createTransfer({ date: '2026-11-04', originAccountId: 'ars', destinationAccountId: 'usd', amount: '1649000', destinationAmount: '1000' })
+    expect(transfer).toMatchObject({ amountMinor: 164900000, destinationAmountMinor: 100000 })
+    expect(transfer.exchangeRateId).toBeUndefined()
   })
 
-  it('usa venta también al convertir dólares a pesos', async () => {
-    const { database, service, stamp } = await setup()
-    await database.exchangeRates.add({ id: 'rate', source: 'dolarapi', rateType: 'official', buy: 1300, sell: 1450, fetchedAt: stamp, createdAt: stamp, updatedAt: stamp })
-    const transfer = await service.createTransfer({ date: '2026-11-04', originAccountId: 'usd', destinationAccountId: 'ars', amount: '1' })
-    expect(transfer).toMatchObject({ amountMinor: 100, destinationAmountMinor: 145000, exchangeRateId: 'rate' })
+  it('exige el importe recibido y permite transferir dólares a pesos sin cotización disponible', async () => {
+    const { database, service } = await setup()
+    const input = { date: '2026-11-04', originAccountId: 'usd', destinationAccountId: 'ars', amount: '1000' }
+    await expect(service.createTransfer(input)).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
+    expect(await database.transactions.count()).toBe(0)
+    const transfer = await service.createTransfer({ ...input, destinationAmount: '1649000' })
+    expect(transfer).toMatchObject({ amountMinor: 100000, destinationAmountMinor: 164900000, effectiveRate: 1649 })
+  })
+
+  it('corrige el importe recibido de una transferencia existente sin crear otro movimiento', async () => {
+    const { database, service } = await setup()
+    const date = '2026-11-26'
+    const transfer = await service.createTransfer({ date, originAccountId: 'ars', destinationAccountId: 'usd', amount: '1649000', destinationAmount: '1011.66', exchangeRateId: 'old-rate' })
+    await expect(service.updateTransfer(transfer.id, { date, amount: '1649000' })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
+    expect((await database.transactions.get(transfer.id))?.destinationAmountMinor).toBe(101166)
+
+    await service.updateTransfer(transfer.id, { date, amount: '1649000', destinationAmount: '1000', description: 'Compra de dólares' })
+    const records = await database.transactions.toArray()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({ id: transfer.id, accountId: 'ars', destinationAccountId: 'usd', amountMinor: 164900000, destinationAmountMinor: 100000, description: 'Compra de dólares' })
+    expect(records[0].exchangeRateId).toBeUndefined()
   })
 
   it('crea una compra y cuotas cuya suma coincide exactamente', async () => {

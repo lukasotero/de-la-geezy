@@ -8,10 +8,12 @@ describe('esquemas de formularios', () => {
     if (!result.success) expect(result.error.flatten().fieldErrors).toMatchObject({ name: ['Ingresá un nombre.'], balance: ['Ingresá un importe válido.'] })
   })
 
-  it('requiere importe positivo y categoría en un gasto', () => {
-    const result = movementFormSchema.safeParse({ kind: 'expense', amount: '0', description: '', accountId: 'account-1', categoryId: '', date: '2026-11-04' })
+  it('requiere importe positivo y permite un gasto sin categoría', () => {
+    const base = { kind: 'expense', description: '', accountId: 'account-1', categoryId: '', date: '2026-11-04' }
+    const result = movementFormSchema.safeParse({ ...base, amount: '0' })
+    expect(movementFormSchema.safeParse({ ...base, amount: '100' }).success).toBe(true)
     expect(result.success).toBe(false)
-    if (!result.success) expect(result.error.flatten().fieldErrors).toMatchObject({ amount: ['El importe debe ser mayor que cero.'], categoryId: ['Elegí una categoría.'] })
+    if (!result.success) expect(result.error.flatten().fieldErrors).toMatchObject({ amount: ['El importe debe ser mayor que cero.'] })
   })
 
   it('requiere una cuenta de destino distinta en transferencias', () => {
