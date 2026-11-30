@@ -60,6 +60,11 @@
     "vite": "^7.1.7",
     "vitest": "^5.1.0"
   },
+  "overrides": {
+    "react-doctor": {
+      "@sentry/node": "11.21.0"
+    }
+  },
   "allowScripts": {
     "esbuild@0.28.2": true
   }
