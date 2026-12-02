@@ -12,6 +12,7 @@ import { Controller, useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
 import { db, exchangeRateService, financeService, repository } from './data'
 import type { Account, Category, CreditCard as CreditCardModel, ExchangeRate, Transaction } from './models'
+import { recurringFrequencySchema } from './models/schemas'
 import { movementFormSchema, onboardingFormSchema, type MovementFormValues, type OnboardingFormValues } from './models/form-schemas'
 import { CategorySelect } from './components/category-select'
 import { categorySelectOptions } from './domain/category-tree'
@@ -32,6 +33,10 @@ import { AccountsPage } from './components/accounts-page'
 import { FinanceToolsPage } from './components/finance-tools-page'
 import { CategoriesPage } from './components/categories-page'
 import { DatabaseImportButton } from './components/database-backup-controls'
+import { DashboardPendingMovements } from './components/pending-recurring-movements'
+import { FrequentMovementsPage } from './components/frequent-movements-page'
+import { recurrenceOptions } from './components/recurring-fields'
+import { nextRecurringDate } from './domain/recurrence'
 import { MoreMenuPage } from './components/more-menu-page'
 import { AmountField, DateField } from './components/movement-fields'
 import { IconAction } from './components/icon-action'
@@ -142,6 +147,8 @@ function QuickMovement({ open, accounts, categories, onClose, onClosed, onSaved 
   const defaultValues = (): MovementFormValues => ({ kind: initialKind, amount: '', description: '', accountId: primaryPesoAccountId(accounts), destinationAccountId: '', categoryId: categoryOptions.expense[0]?.value ?? '', date: todayLocal(), adjustmentDirection: 'credit' })
   const form = useForm<MovementFormValues>({ resolver: zodResolver(movementFormSchema), defaultValues: defaultValues() })
   const kind = useWatch({ control: form.control, name: 'kind' })
+  const recurrence = useWatch({ control: form.control, name: 'recurrence' })
+  const canRepeat = kind === 'expense' || kind === 'income'
   const movementCategories = kind === 'expense' || kind === 'income' ? categoryOptions[kind] : []
   const originId = useWatch({ control: form.control, name: 'accountId' })
   const destinationId = useWatch({ control: form.control, name: 'destinationAccountId' })
@@ -151,6 +158,7 @@ function QuickMovement({ open, accounts, categories, onClose, onClosed, onSaved 
   const changeKind = (value: string) => {
     const type = value as MovementKind
     form.setValue('kind', type)
+    if (type !== 'expense' && type !== 'income') form.unregister('recurrence')
     const categoryId = type === 'expense' || type === 'income' ? categoryOptions[type][0]?.value : undefined
     form.setValue('categoryId', categoryId ?? '')
     form.clearErrors()
@@ -169,11 +177,17 @@ function QuickMovement({ open, accounts, categories, onClose, onClosed, onSaved 
           return
         }
         const account = accounts.find(a => a.id === values.accountId)!
-        await financeService.createMovement({ date: values.date, amount: values.amount, currency: account.currency, type: values.kind, accountId: values.accountId, categoryId: movementCategories.length ? values.categoryId : undefined, adjustmentDirection: values.adjustmentDirection, description: values.description || (values.kind === 'expense' ? 'Gasto' : values.kind === 'income' ? 'Ingreso' : 'Ajuste de saldo') })
+        const movement = { date: values.date, amount: values.amount, currency: account.currency, type: values.kind, accountId: values.accountId, categoryId: movementCategories.length ? values.categoryId : undefined, adjustmentDirection: values.adjustmentDirection, description: values.description || (values.kind === 'expense' ? 'Gasto' : values.kind === 'income' ? 'Ingreso' : 'Ajuste de saldo') }
+        if (values.recurrence && values.kind !== 'balance-adjustment') {
+          const { endDate, ...schedule } = values.recurrence
+          await financeService.createRecurringMovement(movement, { ...schedule, endDate: endDate || undefined })
+        } else {
+          await financeService.createMovement(movement)
+        }
       }
       await onSaved()
       form.reset(defaultValues())
-      toast.success('Movimiento guardado.')
+      toast.success(values.recurrence ? 'Movimiento y frecuencia guardados.' : 'Movimiento guardado.')
       onClose()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'No pudimos guardar el movimiento.')
@@ -194,9 +208,51 @@ function QuickMovement({ open, accounts, categories, onClose, onClosed, onSaved 
         <Controller name="destinationAmount" control={form.control} defaultValue="" shouldUnregister render={({ field }) => <AmountField label="Importe recibido" currency={destination.currency} value={field.value ?? ''} onChange={field.onChange} onBlur={field.onBlur} error={form.formState.errors.destinationAmount} required />} />
       </div>}
       {kind === 'balance-adjustment' ? <Controller name="adjustmentDirection" control={form.control} render={({ field }) => <SelectField label="Dirección" name={field.name} value={field.value ?? 'credit'} onValueChange={field.onChange} onBlur={field.onBlur} error={form.formState.errors.adjustmentDirection} options={[{ value: 'credit', label: 'Sumar saldo' }, { value: 'debit', label: 'Restar saldo' }]} />} /> : null}
-      <Controller name="date" control={form.control} render={({ field }) => <DateField value={field.value} onChange={field.onChange} onBlur={field.onBlur} error={form.formState.errors.date} />} />
+      <Controller name="date" control={form.control} render={({ field }) => <DateField value={field.value} onChange={date => {
+        const current = form.getValues('recurrence')
+        if (current && current.nextDate === nextRecurringDate(field.value, current.frequency)) {
+          form.setValue('recurrence.nextDate', nextRecurringDate(date, current.frequency))
+        }
+        field.onChange(date)
+      }} onBlur={field.onBlur} error={form.formState.errors.date} />} />
       <div className="col-span-full"><TextField label="Descripción o comercio" registration={form.register('description')} error={form.formState.errors.description} placeholder="Ej. Supermercado, sueldo…" /></div>
     </div>
+    {canRepeat && <fieldset className="mt-4 rounded-xl border border-line p-3">
+      <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+        <input type="checkbox" className="size-4 accent-primary" checked={Boolean(recurrence)} onChange={event => {
+          if (event.target.checked) {
+            form.setValue('recurrence', { frequency: 'monthly', nextDate: nextRecurringDate(form.getValues('date'), 'monthly'), endDate: '' })
+          } else {
+            form.unregister('recurrence')
+          }
+        }} />
+        {kind === 'expense' ? 'Repetir este gasto' : 'Repetir este ingreso'}
+      </label>
+      {recurrence && <div className="mt-3 grid gap-3 tablet:grid-cols-2">
+        <Controller name="recurrence.frequency" control={form.control} render={({ field }) => <SelectField
+          label="Frecuencia" name={field.name} value={field.value ?? 'monthly'} options={recurrenceOptions} onBlur={field.onBlur}
+          onValueChange={value => {
+            const frequency = recurringFrequencySchema.parse(value)
+            const date = form.getValues('date')
+            const nextDate = form.getValues('recurrence.nextDate')
+            if (nextDate === nextRecurringDate(date, field.value ?? 'monthly')) {
+              form.setValue('recurrence.nextDate', nextRecurringDate(date, frequency), { shouldValidate: form.formState.isSubmitted })
+            }
+            field.onChange(frequency)
+          }}
+        />} />
+        <Controller name="recurrence.nextDate" control={form.control} render={({ field, fieldState }) => <Field data-invalid={Boolean(fieldState.error)}>
+          <label htmlFor="movement-recurrence-next" className="text-sm">Próxima fecha</label>
+          <DatePicker id="movement-recurrence-next" value={field.value} onValueChange={field.onChange} required />
+          <FieldError errors={[fieldState.error]} />
+        </Field>} />
+        <Controller name="recurrence.endDate" control={form.control} render={({ field, fieldState }) => <Field data-invalid={Boolean(fieldState.error)}>
+          <label htmlFor="movement-recurrence-end" className="text-sm">Fecha de finalización (opcional)</label>
+          <DatePicker id="movement-recurrence-end" value={field.value} onValueChange={field.onChange} />
+          <FieldError errors={[fieldState.error]} />
+        </Field>} />
+      </div>}
+    </fieldset>}
     <div className="mt-[18px] grid grid-cols-[1fr_2fr] gap-[9px]"><Button type="button" variant="outline" onClick={onClose}><X aria-hidden="true" />Cancelar</Button><Button type="submit" disabled={form.formState.isSubmitting}>{form.formState.isSubmitting ? 'Guardando…' : <><Save aria-hidden="true" />Guardar movimiento</>}</Button></div>
   </form></ResponsiveModal>
 }
@@ -220,7 +276,7 @@ function MonthSelector({ month, onMonth, className = '' }: { month: Date; onMont
   return <div className={`flex items-center justify-between gap-[10px] ${className}`}><div className="flex items-center gap-1.5"><IconAction variant="ghost" size="icon-sm" icon={ChevronLeft} label="Mes anterior" onClick={() => onMonth(subMonths(month, 1))} /><strong className="min-w-[110px] text-center text-sm capitalize">{format(month, 'MMMM yyyy', { locale: es })}</strong><IconAction variant="ghost" size="icon-sm" icon={ChevronRight} label="Mes siguiente" onClick={() => onMonth(subMonths(month, -1))} /></div><Button type="button" variant="outline" size="sm" onClick={() => onMonth(startOfMonth(new Date()))}>Este mes</Button></div>
 }
 
-function Dashboard({ accounts, transactions, categories, rate, month, onMonth, onAdd, onNavigate }: { accounts: Account[]; transactions: Transaction[]; categories: Category[]; rate?: ExchangeRate; month: Date; onMonth: (d: Date) => void; onAdd: () => void; onNavigate: (v: View) => void }) {
+function Dashboard({ accounts, transactions, categories, rate, month, onMonth, onAdd, onNavigate, onRefresh }: { accounts: Account[]; transactions: Transaction[]; categories: Category[]; rate?: ExchangeRate; month: Date; onMonth: (d: Date) => void; onAdd: () => void; onNavigate: (v: View) => void; onRefresh: () => Promise<void> }) {
   const key = format(month, 'yyyy-MM')
   const monthly = transactions.filter(t => t.date.startsWith(key) && t.status === 'confirmed')
   const valuedMonthly = monthly.flatMap(transaction => { const value = analyticsAmountInArs(transaction); return value === null ? [] : [{ transaction, value }] })
@@ -244,6 +300,7 @@ function Dashboard({ accounts, transactions, categories, rate, month, onMonth, o
       <div className="relative min-h-[124px] overflow-hidden rounded-[20px] border border-line bg-[rgba(32,38,41,0.86)] p-[18px] shadow-[0_12px_38px_rgba(0,0,0,0.12)]"><div className="flex items-center gap-[7px] text-xs text-muted"><ArrowUpRight size={15} /> Gastos</div><div className="mb-[5px] mt-[14px] text-[clamp(22px,6vw,36px)] font-bold tracking-[-0.045em] text-danger">{money(expense)}</div><div className="text-[11px] text-muted">Consumo · convertido a ARS</div></div>
       <div className="relative min-h-[124px] overflow-hidden rounded-[20px] border border-line bg-[rgba(32,38,41,0.86)] p-[18px] shadow-[0_12px_38px_rgba(0,0,0,0.12)]"><div className="flex items-center gap-[7px] text-xs text-muted"><Sparkles size={15} /> Resultado</div><div className={`mb-[5px] mt-[14px] text-[clamp(22px,6vw,36px)] font-bold tracking-[-0.045em] ${income - expense >= 0 ? 'text-success' : 'text-danger'}`}>{money(income - expense)}</div><div className="text-[11px] text-muted">Ingresos menos gastos</div></div>
     </div>
+    <DashboardPendingMovements accounts={accounts} onRefresh={onRefresh} onManage={() => onNavigate('frequent')} />
     <div className="mt-3">
       <div className="relative min-h-[300px] overflow-hidden rounded-[20px] border border-line bg-[rgba(32,38,41,0.86)] p-[18px] shadow-[0_12px_38px_rgba(0,0,0,0.12)]"><div className="mb-[18px] flex flex-col items-start gap-[10px] min-[430px]:flex-row min-[430px]:items-center min-[430px]:justify-between"><div><h2 className="mb-1 text-xl tracking-[-0.03em]">¿A dónde se fue la guita?</h2><p className="m-0 text-xs text-muted">Gastos por categoría · ARS con cotizaciones guardadas</p></div><Button type="button" variant="outline" size="sm" onClick={() => onNavigate('analysis')}>Ver análisis</Button></div>
         {byCategory.length ? <Suspense fallback={<div className="h-[230px]" aria-hidden="true" />}><FinanceChart kind="bar" data={byCategory} formatValue={money} /></Suspense> : <Empty title="Todavía no hay gastos" copy="Cuando cargues el primero, acá vas a ver qué categoría se está comiendo el presupuesto." action="Registrar gasto" onAction={onAdd} />}
@@ -473,13 +530,14 @@ export default function App() {
   if (!ready) return <main className="grid min-h-screen items-center px-[18px] py-6"><div className="mx-auto w-full max-w-[540px]"><Brand /><div className="mt-[30px] space-y-3" aria-label="Ordenando los números"><Skeleton className="h-4 w-44 bg-raised" /><Skeleton className="h-24 w-full rounded-[20px] bg-surface" /></div></div></main>
   if (!accounts.length) return <Onboarding onDone={refresh} />
   const content = (() => {
-    if (view === 'dashboard') return <Dashboard accounts={accounts} transactions={transactions} categories={categories} rate={rate} month={month} onMonth={setMonth} onAdd={openAdd} onNavigate={setView} />
+    if (view === 'dashboard') return <Dashboard accounts={accounts} transactions={transactions} categories={categories} rate={rate} month={month} onMonth={setMonth} onAdd={openAdd} onNavigate={setView} onRefresh={refresh} />
     if (view === 'movements') return <Movements transactions={transactions} categories={categories} accounts={accounts} importedPeriod={importedPeriod} onAdd={openAdd} onImported={async period => { await refresh(); setImportedPeriod(period) }} onDelete={async id => { try { await financeService.deleteMovement(id); await refresh(); toast.success('Movimiento eliminado.') } catch (error) { toast.error(error instanceof Error ? error.message : 'No pudimos eliminar el movimiento.') } }} onUpdate={refresh} />
     if (view === 'accounts') return <Accounts accounts={accounts} cards={cards} transactions={transactions} rate={rate} onRefresh={refresh} />
     if (view === 'analysis') return <Analysis transactions={transactions} categories={categories} accounts={accounts} cards={cards} month={month} onMonth={setMonth} />
     if (view === 'categories') return <CategoriesPage categories={categories} onRefresh={refresh} />
+    if (view === 'frequent') return <FrequentMovementsPage accounts={accounts} categories={categories} onRefresh={refresh} />
     if (view === 'more') return <MoreMenuPage onNavigate={setView} />
-    return <FinanceToolsPage accounts={accounts} categories={categories} cards={cards} rate={rate} onRateRefresh={refreshRate} onRefresh={refresh} />
+    return <FinanceToolsPage onFrequent={() => setView('frequent')} accounts={accounts} categories={categories} cards={cards} rate={rate} onRateRefresh={refreshRate} onRefresh={refresh} />
   })()
   return <AppShell view={view} onNavigate={setView} onAdd={openAdd}>{content}<QuickMovement open={adding} accounts={accounts} categories={categories} onClose={closeAdd} onClosed={() => addTrigger.current?.focus()} onSaved={refresh} /></AppShell>
 }

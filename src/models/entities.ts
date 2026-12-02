@@ -148,6 +148,7 @@ export interface RecurringRule extends AuditFields {
   suggestedAccountId?: EntityId
   frequency: RecurrenceFrequency
   interval?: number
+  anchorDay?: number
   nextDate: IsoDate
   endDate?: IsoDate
   autoGenerate: boolean
@@ -160,6 +161,7 @@ export interface RecurringOccurrence extends AuditFields {
   transactionId?: EntityId
   status: 'pending' | 'paid' | 'skipped'
   expectedAmountMinor: MoneyMinor
+  details?: Pick<RecurringRule, 'kind' | 'description' | 'currency' | 'categoryId' | 'suggestedAccountId'>
   actualAmountMinor?: MoneyMinor
   effectiveDate?: IsoDate
 }

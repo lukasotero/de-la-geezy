@@ -175,6 +175,89 @@ describe('servicio financiero transaccional', () => {
     expect(await database.transactions.count()).toBe(1)
   })
 
+
+  it.each(['expense', 'income'] as const)('crea un movimiento %s y confirma su vencimiento exactamente una vez', async type => {
+    const { database, service } = await setup()
+    const secondConnection = new GeezyDatabase(database.name)
+    try {
+      const movement = await service.createRecurringMovement({
+        date: '2026-01-31', amount: '25.50', currency: 'USD', type, accountId: 'usd', description: 'Prueba recurrente',
+      }, { frequency: 'monthly', nextDate: '2026-02-28', endDate: '2026-03-31' })
+      expect(movement).toMatchObject({ type, status: 'confirmed', amountMinor: 2550 })
+      const [rule] = await database.recurringRules.toArray()
+      expect(rule).toMatchObject({ kind: type, anchorDay: 31, suggestedAccountId: 'usd' })
+      const other = new FinanceService(secondConnection)
+      const results = await Promise.all([service.reconcileRecurring('2026-02-28'), other.reconcileRecurring('2026-02-28')])
+      expect(results.sort()).toEqual([0, 1])
+      expect(await database.transactions.count()).toBe(1)
+      expect((await database.recurringRules.get(rule.id))?.nextDate).toBe('2026-03-31')
+      const [pending] = await database.recurringOccurrences.toArray()
+      const confirmed = await Promise.allSettled([
+        service.resolveOccurrence(pending.id, 'confirm', { amount: '27' }),
+        other.resolveOccurrence(pending.id, 'confirm', { amount: '27' }),
+      ])
+      expect(confirmed.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      const resolved = await database.recurringOccurrences.get(pending.id)
+      expect(resolved).toMatchObject({ status: 'paid', actualAmountMinor: 2700 })
+      expect(await database.transactions.get(resolved!.transactionId!)).toMatchObject({ type, amountMinor: 2700 })
+      expect(await database.transactions.count()).toBe(2)
+      expect(await service.reconcileRecurring('2026-04-30')).toBe(1)
+    } finally {
+      secondConnection.close()
+    }
+  })
+
+  it('revierte el movimiento inicial si la configuración no se puede guardar', async () => {
+    const { database, service } = await setup()
+    await expect(service.createRecurringMovement({
+      date: '2026-01-01', amount: '100', currency: 'ARS', type: 'income', accountId: 'ars', description: 'Prueba',
+    }, { frequency: 'monthly', nextDate: '2026-02-01', endDate: '2026-01-31' })).rejects.toMatchObject({ code: 'INVALID_RELATION' })
+    expect(await database.transactions.count()).toBe(0)
+    expect(await database.recurringRules.count()).toBe(0)
+  })
+
+  it('preserva el calendario al reactivar y el importe de ocurrencias ya generadas al editar', async () => {
+    const { database, service } = await setup()
+    const rule = await service.saveRecurringRule({
+      kind: 'expense', description: 'Servicio', amountMinor: 5000, currency: 'ARS',
+      suggestedAccountId: 'ars', frequency: 'monthly', nextDate: '2026-01-31', active: true, autoGenerate: false,
+    })
+    await service.reconcileRecurring('2026-01-31')
+    await service.setRecurringRuleActive(rule.id, false)
+    expect(await service.reconcileRecurring('2026-02-28')).toBe(0)
+    await service.setRecurringRuleActive(rule.id, true, '2026-03-01')
+    const resumed = (await database.recurringRules.get(rule.id))!
+    expect(resumed.nextDate).toBe('2026-03-31')
+    await service.saveRecurringRule({ ...resumed, amountMinor: 7000 }, rule.id)
+    await service.reconcileRecurring('2026-03-31')
+    const [january, march] = await database.recurringOccurrences.orderBy('scheduledDate').toArray()
+    await expect(service.rescheduleOccurrence(january.id, march.scheduledDate)).rejects.toMatchObject({ code: 'INVALID_RELATION' })
+    expect((await database.recurringOccurrences.get(january.id))?.expectedAmountMinor).toBe(5000)
+    expect(march.expectedAmountMinor).toBe(7000)
+  })
+
+
+  it('permite confirmar desde una cuenta alternativa de la misma moneda y omitir un vencimiento reprogramado', async () => {
+    const { database, service, stamp } = await setup()
+    const rule = await service.saveRecurringRule({
+      kind: 'income', description: 'Honorarios', amountMinor: 2500, currency: 'ARS',
+      suggestedAccountId: 'ars', frequency: 'weekly', nextDate: '2026-01-01', active: true, autoGenerate: false,
+    })
+    await service.reconcileRecurring('2026-01-08')
+    await database.accounts.update('ars', { active: false })
+    await database.accounts.add({ id: 'replacement', name: 'Nueva cuenta', type: 'bank', currency: 'ARS', initialBalanceMinor: 0, active: true, createdAt: stamp, updatedAt: stamp })
+    const first = `${rule.id}:2026-01-01`
+    await expect(service.resolveOccurrence(first, 'confirm')).rejects.toMatchObject({ code: 'INVALID_RELATION' })
+    await expect(service.resolveOccurrence(first, 'confirm', { accountId: 'usd' })).rejects.toMatchObject({ code: 'INVALID_RELATION' })
+    await service.resolveOccurrence(first, 'confirm', { accountId: 'replacement' })
+    const moved = await service.rescheduleOccurrence(`${rule.id}:2026-01-08`, '2026-01-09')
+    await service.resolveOccurrence(moved.id, 'skip')
+    expect(await database.recurringOccurrences.get(moved.id)).toMatchObject({ status: 'skipped' })
+    const movements = await database.transactions.toArray()
+    expect(movements).toHaveLength(1)
+    expect(movements[0]).toMatchObject({ accountId: 'replacement', type: 'income', amountMinor: 2500 })
+  })
+
   it('separa capital e intereses al pagar una deuda', async () => {
     const { database, service } = await setup()
     const debt = await service.saveDebt({ name: 'Préstamo', creditor: 'Banco', initialPrincipalMinor: 500000, outstandingMinor: 500000, currency: 'ARS', active: true })

@@ -1,19 +1,18 @@
 import { addDays, addMonths, addYears, format, isAfter, parseISO, setDate } from 'date-fns'
+import type { RecurrenceFrequency } from '@/models/entities'
 import type { RecurringOccurrence, RecurringRule } from './types'
 
 function lastDayOfMonth(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
 }
 
-function addFrequency(date: Date, rule: RecurringRule): Date {
-  if (rule.frequency === 'weekly') return addDays(date, 7)
-  const originalDay = parseISO(rule.nextDate).getDate()
-  const candidate = rule.frequency === 'monthly'
-    ? addMonths(date, 1)
-    : rule.frequency === 'quarterly'
-      ? addMonths(date, 3)
-      : addYears(date, 1)
-  return setDate(candidate, Math.min(originalDay, lastDayOfMonth(candidate)))
+export function nextRecurringDate(date: string, frequency: RecurrenceFrequency, anchorDay = Number(date.slice(8, 10)), interval = 1): string {
+  const current = parseISO(date)
+  if (frequency === 'weekly') return format(addDays(current, 7 * interval), 'yyyy-MM-dd')
+  const candidate = frequency === 'yearly'
+    ? addYears(current, interval)
+    : addMonths(current, frequency === 'quarterly' ? 3 * interval : interval)
+  return format(setDate(candidate, Math.min(anchorDay, lastDayOfMonth(candidate))), 'yyyy-MM-dd')
 }
 
 export interface ReconcileResult {
@@ -47,7 +46,7 @@ export function reconcileRecurringRule(
       })
       existingIds.add(id)
     }
-    cursor = addFrequency(cursor, rule)
+    cursor = parseISO(nextRecurringDate(scheduledDate, rule.frequency, Number(rule.nextDate.slice(8, 10))))
   }
   return { occurrences, nextDate: format(cursor, 'yyyy-MM-dd') }
 }

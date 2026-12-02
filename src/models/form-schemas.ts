@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { recurringFrequencySchema } from './schemas'
 
 const currencySchema = z.enum(['ARS', 'USD'])
 const requiredName = z.string().trim().min(1, 'Ingresá un nombre.')
@@ -25,10 +26,23 @@ export const movementFormSchema = z.object({
   destinationAmount: positiveAmount.optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   adjustmentDirection: z.enum(['credit', 'debit']).optional(),
+  recurrence: z.object({
+    frequency: recurringFrequencySchema,
+    nextDate: z.iso.date({ error: 'Elegí una próxima fecha válida.' }),
+    endDate: z.iso.date({ error: 'Elegí una fecha de finalización válida.' }).or(z.literal('')),
+  }).optional(),
 }).superRefine((value, context) => {
   if (value.kind === 'balance-adjustment' && !value.adjustmentDirection) context.addIssue({ code: 'custom', path: ['adjustmentDirection'], message: 'Elegí si el ajuste suma o resta.' })
   if (value.kind === 'transfer' && (!value.destinationAccountId || value.destinationAccountId === value.accountId)) {
     context.addIssue({ code: 'custom', path: ['destinationAccountId'], message: 'Elegí una cuenta de destino distinta.' })
+  }
+  if (value.recurrence) {
+    if (!z.iso.date().safeParse(value.date).success || value.recurrence.nextDate <= value.date) {
+      context.addIssue({ code: 'custom', path: ['recurrence', 'nextDate'], message: 'Elegí una fecha posterior al movimiento inicial.' })
+    }
+    if (value.recurrence.endDate && value.recurrence.endDate < value.recurrence.nextDate) {
+      context.addIssue({ code: 'custom', path: ['recurrence', 'endDate'], message: 'La finalización debe ser igual o posterior a la próxima fecha.' })
+    }
   }
 })
 

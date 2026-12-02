@@ -1,11 +1,12 @@
-import { addDays, addMonths, addYears, format, isAfter, parseISO, setDate } from 'date-fns'
+import { todayLocal } from '@/domain/date'
+import { nextRecurringDate } from '@/domain/recurrence'
 import { buildInstallmentSchedule } from '@/domain/installments'
 import { toMinorUnits } from '@/domain/money'
 import type {
   CardPayment, CardPurchase, CardStatement, CategoryKind, Currency, Debt, DebtPayment, ExchangeRate, Installment,
   RecurringOccurrence, RecurringRule, Transaction,
 } from '@/models/entities'
-import { debtSchema, recurringRuleSchema, transactionSchema } from '@/models/schemas'
+import { debtSchema, recurringFrequencySchema, recurringRuleSchema, transactionSchema } from '@/models/schemas'
 import { db, type GeezyDatabase } from './database'
 import { historicalRateFields, latestOfficialRate } from './exchange-rate'
 
@@ -23,6 +24,11 @@ export type MovementInput = {
   accountId: string; categoryId?: string; description: string; tags?: string[];
   adjustmentDirection?: 'credit' | 'debit'
 }
+
+type RecurringSchedule = Pick<RecurringRule, 'nextDate' | 'endDate'> & {
+  frequency: Exclude<RecurringRule['frequency'], 'custom'>
+}
+type RecurringRuleInput = Omit<RecurringRule, 'id' | 'createdAt' | 'updatedAt'>
 
 export type TransferInput = {
   date: string; originAccountId: string; destinationAccountId: string; amount: string | number;
@@ -91,6 +97,29 @@ export class FinanceService {
     }) as Transaction
     await this.database.transactions.add(transaction)
     return transaction
+  }
+
+  async createRecurringMovement(input: MovementInput, schedule: RecurringSchedule): Promise<Transaction> {
+    if (input.type === 'balance-adjustment' || !recurringRuleSchema.shape.nextDate.safeParse(input.date).success || schedule.nextDate <= input.date) {
+      throw new FinanceError('INVALID_RELATION', 'La próxima fecha debe ser posterior al movimiento inicial.')
+    }
+    const kind = input.type
+    const frequency = recurringFrequencySchema.parse(schedule.frequency)
+    return this.database.transaction('rw', [
+      this.database.accounts, this.database.categories, this.database.transactions,
+      this.database.exchangeRates, this.database.recurringRules,
+    ], async () => {
+      const movement = await this.createMovement(input)
+      const anchorDay = schedule.nextDate === nextRecurringDate(input.date, frequency)
+        ? Number(input.date.slice(8, 10))
+        : Number(schedule.nextDate.slice(8, 10))
+      await this.saveRecurringRule({
+        ...schedule, frequency, anchorDay, kind, description: movement.description, amountMinor: movement.amountMinor,
+        currency: movement.currency, categoryId: movement.categoryId, suggestedAccountId: movement.accountId,
+        active: true, autoGenerate: false,
+      })
+      return movement
+    })
   }
 
   async updateMovement(id: string, input: MovementInput): Promise<Transaction> {
@@ -352,50 +381,128 @@ export class FinanceService {
     })
   }
 
-  async saveRecurringRule(input: Omit<RecurringRule, 'id' | 'createdAt' | 'updatedAt'>, id?: string): Promise<RecurringRule> {
-    const current = id ? await this.database.recurringRules.get(id) : undefined; const stamp = now()
-    const rule = recurringRuleSchema.parse({ ...input, id: id ?? uid(), createdAt: current?.createdAt ?? stamp, updatedAt: stamp }) as RecurringRule
-    await this.database.recurringRules.put(rule); return rule
+  async saveRecurringRule(input: RecurringRuleInput, id?: string): Promise<RecurringRule> {
+    return this.database.transaction('rw', [
+      this.database.recurringRules, this.database.accounts, this.database.categories,
+    ], async () => {
+      const current = id ? await this.database.recurringRules.get(id) : undefined
+      if (id && !current) throw new FinanceError('NOT_FOUND', 'La regla no existe.')
+      const stamp = now()
+      const sameSchedule = current?.nextDate === input.nextDate && current.frequency === input.frequency
+      const anchorDay = current ? (sameSchedule ? current.anchorDay : undefined) : input.anchorDay
+      const rule: RecurringRule = recurringRuleSchema.parse({
+        ...input, active: current?.active ?? input.active, anchorDay: anchorDay ?? Number(input.nextDate.slice(8, 10)),
+        id: id ?? uid(), createdAt: current?.createdAt ?? stamp, updatedAt: stamp,
+      })
+      if (rule.endDate && rule.endDate < rule.nextDate && (!sameSchedule || current.endDate !== rule.endDate)) {
+        throw new FinanceError('INVALID_RELATION', 'La finalización debe ser igual o posterior a la próxima fecha.')
+      }
+      if (rule.suggestedAccountId && (current?.suggestedAccountId !== rule.suggestedAccountId || current.currency !== rule.currency)) {
+        const account = await this.database.accounts.get(rule.suggestedAccountId)
+        if (!account?.active || account.currency !== rule.currency) {
+          throw new FinanceError('INVALID_RELATION', 'Elegí una cuenta activa de la misma moneda.')
+        }
+      }
+      if (rule.categoryId && (current?.categoryId !== rule.categoryId || current.kind !== rule.kind)) {
+        const category = await this.database.categories.get(rule.categoryId)
+        if (category?.archived || (category && category.kind !== rule.kind)) {
+          throw new FinanceError('INVALID_RELATION', 'Elegí una categoría compatible con el movimiento.')
+        }
+      }
+      await this.database.recurringRules.put(rule)
+      return rule
+    })
   }
 
-  async reconcileRecurring(today = format(new Date(), 'yyyy-MM-dd')): Promise<number> {
-    const rules = (await this.database.recurringRules.toArray()).filter(rule => rule.active); let count = 0
-    for (const rule of rules) {
-      let cursor = parseISO(rule.nextDate); const end = rule.endDate ? parseISO(rule.endDate) : undefined; const occurrences: RecurringOccurrence[] = []
-      while (!isAfter(cursor, parseISO(today)) && (!end || !isAfter(cursor, end))) {
-        const scheduledDate = format(cursor, 'yyyy-MM-dd'); const id = `${rule.id}:${scheduledDate}`
-        if (!await this.database.recurringOccurrences.get(id)) occurrences.push({ id, ruleId: rule.id, scheduledDate, expectedAmountMinor: rule.amountMinor,
-          status: 'pending', createdAt: now(), updatedAt: now() })
-        const day = parseISO(rule.nextDate).getDate(); const interval = rule.interval ?? 1
-        if (rule.frequency === 'weekly') cursor = addDays(cursor, 7 * interval)
-        else if (rule.frequency === 'yearly') cursor = addYears(cursor, interval)
-        else { const months = rule.frequency === 'quarterly' ? 3 * interval : interval; const candidate = addMonths(cursor, months); const last = new Date(candidate.getFullYear(), candidate.getMonth() + 1, 0).getDate(); cursor = setDate(candidate, Math.min(day, last)) }
+  async setRecurringRuleActive(id: string, active: boolean, today = todayLocal()): Promise<void> {
+    await this.database.transaction('rw', this.database.recurringRules, async () => {
+      const rule = await this.database.recurringRules.get(id)
+      if (!rule) throw new FinanceError('NOT_FOUND', 'La regla no existe.')
+      if (rule.active === active) return
+      const anchorDay = rule.anchorDay ?? Number(rule.nextDate.slice(8, 10))
+      let nextDate = rule.nextDate
+      while (active && nextDate < today && (!rule.endDate || nextDate <= rule.endDate)) {
+        nextDate = nextRecurringDate(nextDate, rule.frequency, anchorDay, rule.interval)
       }
-      if (occurrences.length) await this.database.recurringOccurrences.bulkAdd(occurrences)
-      await this.database.recurringRules.put({ ...rule, nextDate: format(cursor, 'yyyy-MM-dd'), updatedAt: now() }); count += occurrences.length
-    }
-    return count
+      await this.database.recurringRules.put({ ...rule, active, anchorDay, nextDate, updatedAt: now() })
+    })
+  }
+
+  async reconcileRecurring(today = todayLocal()): Promise<number> {
+    return this.database.transaction('rw', [this.database.recurringRules, this.database.recurringOccurrences], async () => {
+      const rules = await this.database.recurringRules.filter(rule => rule.active && rule.nextDate <= today).toArray()
+      let count = 0
+      for (const rule of rules) {
+        if (rule.endDate && rule.nextDate > rule.endDate) continue
+        const anchorDay = rule.anchorDay ?? Number(rule.nextDate.slice(8, 10))
+        const { kind, description, currency, categoryId, suggestedAccountId } = rule
+        const occurrences: RecurringOccurrence[] = []
+        let scheduledDate = rule.nextDate
+        while (scheduledDate <= today && (!rule.endDate || scheduledDate <= rule.endDate)) {
+          const id = `${rule.id}:${scheduledDate}`
+          const existing = await this.database.recurringOccurrences.get({ ruleId: rule.id, scheduledDate })
+          if (!existing) occurrences.push({
+            id, ruleId: rule.id, scheduledDate, expectedAmountMinor: rule.amountMinor,
+            details: { kind, description, currency, categoryId, suggestedAccountId },
+            status: 'pending', createdAt: now(), updatedAt: now(),
+          })
+          scheduledDate = nextRecurringDate(scheduledDate, rule.frequency, anchorDay, rule.interval)
+        }
+        if (occurrences.length) await this.database.recurringOccurrences.bulkAdd(occurrences)
+        await this.database.recurringRules.put({ ...rule, anchorDay, nextDate: scheduledDate, updatedAt: now() })
+        count += occurrences.length
+      }
+      return count
+    })
   }
 
   async resolveOccurrence(id: string, action: 'confirm' | 'skip', options?: { amount?: string | number; date?: string; accountId?: string }): Promise<void> {
-    const occurrence = await this.database.recurringOccurrences.get(id); if (!occurrence) throw new FinanceError('NOT_FOUND', 'La ocurrencia no existe.')
-    if (action === 'skip') { await this.database.recurringOccurrences.put({ ...occurrence, status: 'skipped', updatedAt: now() }); return }
-    const rule = await this.database.recurringRules.get(occurrence.ruleId); if (!rule || !options?.accountId) throw new FinanceError('INVALID_RELATION', 'Falta la regla o la cuenta.')
-    const movement = await this.createMovement({ date: options.date ?? occurrence.scheduledDate, amount: options.amount ?? rule.amountMinor / 100,
-      currency: rule.currency, type: rule.kind, accountId: options.accountId, categoryId: rule.categoryId, description: rule.description })
-    await this.database.recurringOccurrences.put({ ...occurrence, status: 'paid', transactionId: movement.id, actualAmountMinor: movement.amountMinor,
-      effectiveDate: movement.date, updatedAt: now() })
+    await this.database.transaction('rw', [
+      this.database.recurringOccurrences, this.database.recurringRules, this.database.transactions,
+      this.database.accounts, this.database.exchangeRates,
+    ], async () => {
+      const occurrence = await this.database.recurringOccurrences.get(id)
+      if (!occurrence) throw new FinanceError('NOT_FOUND', 'La ocurrencia no existe.')
+      if (occurrence.status !== 'pending') throw new FinanceError('INVALID_RELATION', 'La ocurrencia ya fue resuelta.')
+      if (action === 'skip') {
+        await this.database.recurringOccurrences.put({ ...occurrence, status: 'skipped', updatedAt: now() })
+        return
+      }
+      const legacyRule = occurrence.details ? undefined : await this.database.recurringRules.get(occurrence.ruleId)
+      const details = occurrence.details ?? legacyRule
+      const accountId = options?.accountId ?? details?.suggestedAccountId
+      const account = accountId ? await this.database.accounts.get(accountId) : undefined
+      if (!details || !account?.active || account.currency !== details.currency) {
+        throw new FinanceError('INVALID_RELATION', 'Elegí una cuenta activa de la misma moneda.')
+      }
+      const expectedAmountMinor = occurrence.expectedAmountMinor || legacyRule?.amountMinor || 0
+      const movement = await this.createMovement({
+        date: options?.date ?? occurrence.scheduledDate, amount: options?.amount ?? expectedAmountMinor / 100,
+        currency: details.currency, type: details.kind, accountId: account.id,
+        categoryId: details.categoryId, description: details.description,
+      })
+      await this.database.recurringOccurrences.put({
+        ...occurrence, status: 'paid', transactionId: movement.id, actualAmountMinor: movement.amountMinor,
+        effectiveDate: movement.date, updatedAt: now(),
+      })
+    })
   }
 
   async rescheduleOccurrence(id: string, scheduledDate: string): Promise<RecurringOccurrence> {
-    const occurrence = await this.database.recurringOccurrences.get(id)
-    if (!occurrence || occurrence.status !== 'pending') throw new FinanceError('INVALID_RELATION', 'Sólo se puede reprogramar una ocurrencia pendiente.')
-    const nextId = `${occurrence.ruleId}:${scheduledDate}`
-    const next = { ...occurrence, id: nextId, scheduledDate, updatedAt: now() }
-    await this.database.transaction('rw', this.database.recurringOccurrences, async () => {
-      await this.database.recurringOccurrences.delete(id); await this.database.recurringOccurrences.put(next)
+    if (!recurringRuleSchema.shape.nextDate.safeParse(scheduledDate).success) {
+      throw new FinanceError('INVALID_RELATION', 'Elegí una fecha válida.')
+    }
+    return this.database.transaction('rw', this.database.recurringOccurrences, async () => {
+      const occurrence = await this.database.recurringOccurrences.get(id)
+      if (!occurrence || occurrence.status !== 'pending') throw new FinanceError('INVALID_RELATION', 'Sólo se puede reprogramar una ocurrencia pendiente.')
+      if (occurrence.scheduledDate === scheduledDate) return occurrence
+      const existing = await this.database.recurringOccurrences.get({ ruleId: occurrence.ruleId, scheduledDate })
+      if (existing) throw new FinanceError('INVALID_RELATION', 'Ya hay una ocurrencia de esta regla en esa fecha.')
+      const next = { ...occurrence, id: `${occurrence.ruleId}:${scheduledDate}`, scheduledDate, updatedAt: now() }
+      await this.database.recurringOccurrences.delete(id)
+      await this.database.recurringOccurrences.add(next)
+      return next
     })
-    return next
   }
 
   async saveDebt(input: Omit<Debt, 'id' | 'createdAt' | 'updatedAt'>, id?: string): Promise<Debt> {

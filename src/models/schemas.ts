@@ -49,10 +49,13 @@ export const transactionSchema = z.object({
   }
 })
 
+export const recurringFrequencySchema = z.enum(['weekly', 'monthly', 'quarterly', 'yearly'])
+
 export const recurringRuleSchema = z.object({
   ...audit, kind: z.enum(['income', 'expense']), description: z.string().trim().min(1), amountMinor: money.positive(),
-  currency, categoryId: id.optional(), suggestedAccountId: id.optional(), frequency: z.enum(['weekly', 'monthly', 'quarterly', 'yearly', 'custom']),
-  interval: z.number().int().positive().optional(), nextDate: isoDate, endDate: isoDate.optional(), autoGenerate: z.boolean(),
+  currency, categoryId: id.optional(), suggestedAccountId: id.optional(), frequency: recurringFrequencySchema.or(z.literal('custom')),
+  interval: z.number().int().positive().optional(), anchorDay: z.int().min(1).max(31).optional(),
+  nextDate: z.iso.date(), endDate: z.iso.date().optional(), autoGenerate: z.boolean(),
   active: z.boolean(),
 })
 

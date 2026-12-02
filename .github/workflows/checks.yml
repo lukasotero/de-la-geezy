@@ -1,4 +1,4 @@
-name: Tipos, pruebas unitarias y compilación
+name: Tipos, pruebas unitarias, diagnóstico y compilación
 
 on:
   workflow_call:
@@ -32,6 +32,9 @@ jobs:
 
       - name: Ejecutar pruebas unitarias
         run: npm test
+
+      - name: Ejecutar diagnóstico de código
+        run: npm run doctor
 
       - name: Compilar producción
         run: npm run build

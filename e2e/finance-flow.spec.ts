@@ -355,13 +355,13 @@ test('los campos shadcn conservan FormData, validación, fechas opcionales y res
   await expect(categories.getByLabel('Tipo')).toContainText('Gasto')
 
   await openTools(page)
+  await page.getByRole('button', { name: 'Movimientos frecuentes', exact: true }).click()
+  const programButton = page.getByRole('button', { name: 'Programar movimiento', exact: true })
+  await programButton.click()
 
-  const recurring = page.getByRole('button', { name: 'Crear recurrente' }).locator('..')
+  const recurring = page.getByRole('form', { name: 'Programar movimiento' })
   await recurring.getByLabel('Concepto').fill('Servicio semanal')
   await recurring.getByLabel('Importe').fill('2500')
-  await recurring.getByRole('button', { name: 'Crear recurrente' }).click()
-  await expect(recurring.getByLabel('Categoría', { exact: true })).toBeFocused()
-
   await chooseSelect(page, 'Categoría', 'Supermercado', recurring)
   await chooseSelect(page, 'Frecuencia', 'Semanal', recurring)
   const recurringDate = recurring.getByLabel('Próxima fecha')
@@ -369,12 +369,16 @@ test('los campos shadcn conservan FormData, validación, fechas opcionales y res
   await recurringDate.click()
   await page.locator('[data-slot="popover-content"] button[data-day]:not([disabled])').last().click()
   await expect(recurringDate).not.toHaveText(initialDate ?? '')
-  await recurring.getByRole('button', { name: 'Crear recurrente' }).click()
-  await expect(page.getByText('Recurrente guardado.', { exact: true }).last()).toBeVisible()
+  await recurring.getByRole('button', { name: 'Guardar programación' }).click()
+  await expect(page.getByRole('region', { name: 'Configuraciones' }).getByRole('heading', { name: 'Servicio semanal' })).toBeVisible()
+  await expect(recurring).toBeHidden()
+  await programButton.click()
   await expect(recurring.getByLabel('Concepto')).toHaveValue('')
-  await expect(recurring.getByLabel('Categoría', { exact: true })).toContainText('Elegí una opción')
+  await expect(recurring.getByLabel('Categoría', { exact: true })).toContainText('Sin categoría')
   await expect(recurring.getByLabel('Frecuencia')).toContainText('Mensual')
   await expect(recurringDate).toHaveText(initialDate ?? '')
+
+  await openTools(page)
 
   const debts = page.getByRole('button', { name: 'Crear deuda' }).locator('..')
   const dueDate = debts.getByLabel('Vencimiento')
@@ -537,6 +541,7 @@ test('el filtro de movimientos permite combinar criterios y limpiarlos', async (
 })
 
 test('adapta la paginación a una, dos y tres columnas', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-30T15:00:00Z'))
   await completeOnboarding(page)
   await page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {

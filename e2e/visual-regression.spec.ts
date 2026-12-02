@@ -34,6 +34,7 @@ test.describe('referencias visuales por pantalla', () => {
     await addMovement('Gasto', '12500', 'Supermercado del barrio')
     await addMovement('Ingreso', '50000', 'Cobro de prueba')
     await expect(page.getByText(/^Dólar oficial venta/)).toBeVisible()
+    await expect(page.getByText('No hay movimientos frecuentes pendientes.')).toBeVisible()
     await screenshot(page, '03-dashboard.png')
   })
 

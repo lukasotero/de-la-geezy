@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GeezyDatabase } from './database'
+import { FinanceService } from './finance-service'
 import { BACKUP_FORMAT, BACKUP_FORMAT_VERSION, createDatabaseBackup, parseDatabaseBackup, restoreDatabaseBackup, validateDatabaseBackup, type BackupTableName } from './database-backup'
 
 const names: string[] = []
@@ -39,6 +40,29 @@ describe('respaldo de IndexedDB', () => {
 
     expect(await target.accounts.toArray()).toEqual(await source.accounts.toArray())
     for (const table of target.tables) expect(await table.toArray()).toEqual(backup.tables[table.name as BackupTableName])
+  })
+
+  it('restaura y procesa reglas y ocurrencias anteriores a los campos de recurrencia opcionales', async () => {
+    const source = database()
+    await source.accounts.add({ id: 'banco', name: 'Banco', type: 'bank', currency: 'ARS', initialBalanceMinor: 0, active: true, createdAt: stamp, updatedAt: stamp })
+    const backup = await createDatabaseBackup(source)
+    backup.tables.recurringRules.push({
+      id: 'honorarios', kind: 'income', description: 'Honorarios', amountMinor: 150000,
+      currency: 'ARS', suggestedAccountId: 'banco', frequency: 'monthly', nextDate: '2026-01-31',
+      autoGenerate: false, active: true, createdAt: stamp, updatedAt: stamp,
+    })
+    backup.tables.recurringOccurrences.push({
+      id: 'honorarios:2025-12-31', ruleId: 'honorarios', scheduledDate: '2025-12-31',
+      expectedAmountMinor: 120000, status: 'pending', createdAt: stamp, updatedAt: stamp,
+    })
+    const target = database()
+    await restoreDatabaseBackup(target, parseDatabaseBackup(JSON.stringify(backup)))
+    const service = new FinanceService(target)
+    await service.resolveOccurrence('honorarios:2025-12-31', 'confirm')
+    const [movement] = await target.transactions.toArray()
+    expect(movement).toMatchObject({ type: 'income', description: 'Honorarios', amountMinor: 120000 })
+    expect(await service.reconcileRecurring('2026-02-28')).toBe(2)
+    expect(await target.recurringRules.get('honorarios')).toMatchObject({ anchorDay: 31, nextDate: '2026-03-31' })
   })
 
   it('revierte toda la restauración si un índice único falla', async () => {

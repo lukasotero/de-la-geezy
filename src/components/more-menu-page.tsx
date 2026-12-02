@@ -1,4 +1,4 @@
-import { ChevronRight, FolderTree, TrendingUp, Wrench } from 'lucide-react'
+import { CalendarClock, ChevronRight, FolderTree, TrendingUp, Wrench } from 'lucide-react'
 import type { View } from './app-shell'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
@@ -6,7 +6,8 @@ import { Card } from './ui/card'
 const entries: { view: View; title: string; copy: string; icon: typeof FolderTree }[] = [
   { view: 'analysis', title: 'Análisis', copy: 'Entendé tus gastos, ingresos y tendencias.', icon: TrendingUp },
   { view: 'categories', title: 'Categorías', copy: 'Organizá ingresos y gastos en jerarquías.', icon: FolderTree },
-  { view: 'tools', title: 'Herramientas', copy: 'Respaldos, recurrentes, tarjetas, deudas y cotización.', icon: Wrench },
+  { view: 'frequent', title: 'Movimientos frecuentes', copy: 'Administrá gastos e ingresos programados.', icon: CalendarClock },
+  { view: 'tools', title: 'Herramientas', copy: 'Respaldos, tarjetas, deudas y cotización.', icon: Wrench },
 ]
 
 export function MoreMenuPage({ onNavigate }: { onNavigate: (view: View) => void }) {

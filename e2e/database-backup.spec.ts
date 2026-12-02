@@ -9,10 +9,11 @@ async function openTools(page: import('@playwright/test').Page) {
 test('exporta, permite cancelar y restaura un respaldo desde el inicio', async ({ appPage: page, baseURL, browser, completeOnboarding }) => {
   await completeOnboarding()
   await openTools(page)
+  await page.clock.setFixedTime(await page.evaluate(() => new Date(2026, 11, 1, 18, 5, 9).getTime()))
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Exportar respaldo' }).click()
   const download = await downloadPromise
-  expect(download.suggestedFilename()).toMatch(/^de-la-geezy-respaldo-\d{4}-\d{2}-\d{2}\.json$/)
+  expect(download.suggestedFilename()).toBe('de-la-geezy-respaldo-2026-12-01-18-05-09.json')
   const path = await download.path()
   expect(path).toBeTruthy()
 

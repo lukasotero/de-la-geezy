@@ -1,3 +1,4 @@
+import { format } from 'date-fns'
 import type { Table } from 'dexie'
 import type { GeezyDatabase } from './database'
 
@@ -112,6 +113,5 @@ export async function restoreDatabaseBackup(database: GeezyDatabase, backup: Dat
 }
 
 export function backupFilename(date = new Date()): string {
-  const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
-  return `de-la-geezy-respaldo-${localDate}.json`
+  return `de-la-geezy-respaldo-${format(date, 'yyyy-MM-dd-HH-mm-ss')}.json`
 }

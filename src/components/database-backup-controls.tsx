@@ -69,7 +69,7 @@ export function DatabaseBackupCard({ onRestored }: { onRestored: () => Promise<v
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = backupFilename()
+      link.download = backupFilename(new Date(backup.exportedAt))
       link.click()
       URL.revokeObjectURL(url)
       toast.success('Respaldo exportado.')
